@@ -1,0 +1,723 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: SmartCart - Halal Grocery Price Comparison Platform (Multi-Table Design)
+
+Globals:
+  Function:
+    Timeout: 30
+    Runtime: nodejs18.x
+    MemorySize: 512
+    Environment:
+      Variables:
+        LOG_LEVEL: INFO
+        POWERTOOLS_SERVICE_NAME: smartcart-api
+        ENVIRONMENT: !Ref Environment
+    Tracing: Active
+    AutoPublishAlias: live
+    CodeUri: lambdas/
+    Handler: index.handler
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - staging
+      - prod
+    Description: Environment name
+  
+  LogLevel:
+    Type: String
+    Default: INFO
+    AllowedValues:
+      - DEBUG
+      - INFO
+      - WARN
+      - ERROR
+    Description: Log level for Lambda functions
+
+Resources:
+  # Categories Table
+  CategoriesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub smartcart-categories-${Environment}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: categoryId
+          AttributeType: S
+        - AttributeName: parentCategoryId
+          AttributeType: S
+        - AttributeName: isActive
+          AttributeType: S
+        - AttributeName: sortOrder
+          AttributeType: N
+      KeySchema:
+        - AttributeName: categoryId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: category-hierarchy-index
+          KeySchema:
+            - AttributeName: parentCategoryId
+              KeyType: HASH
+            - AttributeName: sortOrder
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: category-active-index
+          KeySchema:
+            - AttributeName: isActive
+              KeyType: HASH
+            - AttributeName: sortOrder
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Project
+          Value: SmartCart
+
+  # Stores Table
+  StoresTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub smartcart-stores-${Environment}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: storeId
+          AttributeType: S
+        - AttributeName: country
+          AttributeType: S
+        - AttributeName: region
+          AttributeType: S
+        - AttributeName: defaultCurrency
+          AttributeType: S
+        - AttributeName: storeType
+          AttributeType: S
+        - AttributeName: halalCertification
+          AttributeType: S
+        - AttributeName: isActive
+          AttributeType: S
+        - AttributeName: isVerified
+          AttributeType: S
+      KeySchema:
+        - AttributeName: storeId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: store-country-region-index
+          KeySchema:
+            - AttributeName: country
+              KeyType: HASH
+            - AttributeName: region
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: store-currency-index
+          KeySchema:
+            - AttributeName: defaultCurrency
+              KeyType: HASH
+            - AttributeName: isActive
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: store-halal-status-index
+          KeySchema:
+            - AttributeName: halalCertification
+              KeyType: HASH
+            - AttributeName: isVerified
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: store-type-location-index
+          KeySchema:
+            - AttributeName: storeType
+              KeyType: HASH
+            - AttributeName: isActive
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Project
+          Value: SmartCart
+
+  # Products Table
+  ProductsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub smartcart-products-${Environment}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: productId
+          AttributeType: S
+        - AttributeName: categoryId
+          AttributeType: S
+        - AttributeName: halalStatus
+          AttributeType: S
+        - AttributeName: brand
+          AttributeType: S
+        - AttributeName: isActive
+          AttributeType: S
+        - AttributeName: productName
+          AttributeType: S
+      KeySchema:
+        - AttributeName: productId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: product-category-index
+          KeySchema:
+            - AttributeName: categoryId
+              KeyType: HASH
+            - AttributeName: productName
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: product-halal-status-index
+          KeySchema:
+            - AttributeName: halalStatus
+              KeyType: HASH
+            - AttributeName: isActive
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: product-brand-index
+          KeySchema:
+            - AttributeName: brand
+              KeyType: HASH
+            - AttributeName: productName
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Project
+          Value: SmartCart
+
+  # ProductPrices Table
+  ProductPricesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub smartcart-product-prices-${Environment}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: priceId
+          AttributeType: S
+        - AttributeName: productId
+          AttributeType: S
+        - AttributeName: storeId
+          AttributeType: S
+        - AttributeName: price
+          AttributeType: N
+        - AttributeName: currency
+          AttributeType: S
+        - AttributeName: lastUpdated
+          AttributeType: S
+      KeySchema:
+        - AttributeName: priceId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: product-store-price-index
+          KeySchema:
+            - AttributeName: productId
+              KeyType: HASH
+            - AttributeName: price
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: store-product-price-index
+          KeySchema:
+            - AttributeName: storeId
+              KeyType: HASH
+            - AttributeName: price
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: price-currency-index
+          KeySchema:
+            - AttributeName: currency
+              KeyType: HASH
+            - AttributeName: lastUpdated
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: price-update-index
+          KeySchema:
+            - AttributeName: lastUpdated
+              KeyType: HASH
+            - AttributeName: priceId
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Project
+          Value: SmartCart
+
+  # UserStorePreferences Table
+  UserStorePreferencesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub smartcart-user-store-preferences-${Environment}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: storeId
+          AttributeType: S
+        - AttributeName: isEnabled
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+        - AttributeName: storeId
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: user-preferences-index
+          KeySchema:
+            - AttributeName: userId
+              KeyType: HASH
+            - AttributeName: isEnabled
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: store-users-index
+          KeySchema:
+            - AttributeName: storeId
+              KeyType: HASH
+            - AttributeName: isEnabled
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Project
+          Value: SmartCart
+
+  # API Gateway
+  SmartCartApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: !Sub smartcart-api-${Environment}
+      StageName: !Ref Environment
+      Cors:
+        AllowMethods: "'GET,POST,OPTIONS'"
+        AllowHeaders: "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token'"
+        AllowOrigin: "'*'"
+        AllowCredentials: "'false'"
+      Auth:
+        DefaultAuthorizer: NONE
+      GatewayResponses:
+        DEFAULT_4XX:
+          ResponseParameters:
+            gatewayresponse.header.Access-Control-Allow-Origin: "'*'"
+            gatewayresponse.header.Access-Control-Allow-Headers: "'Content-Type,X-Amz-Date,Authorization,X-Api-Key'"
+          ResponseTemplates:
+            application/json: |
+              {
+                "error": "Client Error",
+                "message": "$context.error.message",
+                "requestId": "$context.requestId"
+              }
+        DEFAULT_5XX:
+          ResponseParameters:
+            gatewayresponse.header.Access-Control-Allow-Origin: "'*'"
+            gatewayresponse.header.Access-Control-Allow-Headers: "'Content-Type,X-Amz-Date,Authorization,X-Api-Key'"
+          ResponseTemplates:
+            application/json: |
+              {
+                "error": "Server Error",
+                "message": "Internal server error occurred",
+                "requestId": "$context.requestId"
+              }
+
+  # Get Products Function
+  GetProductsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub smartcart-get-products-${Environment}
+      CodeUri: lambdas/getProducts/
+      Handler: index.handler
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
+          CATEGORIES_TABLE: !Ref CategoriesTable
+          PRODUCTS_TABLE: !Ref ProductsTable
+          PRODUCT_PRICES_TABLE: !Ref ProductPricesTable
+          STORES_TABLE: !Ref StoresTable
+      Events:
+        ApiEvent:
+          Type: Api
+          Properties:
+            Path: /products
+            Method: GET
+            RestApiId: !Ref SmartCartApi
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref CategoriesTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref ProductsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref ProductPricesTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref StoresTable
+        - CloudWatchLogsFullAccess
+
+  # Compare Prices Function
+  ComparePricesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub smartcart-compare-prices-${Environment}
+      CodeUri: lambdas/comparePrices/
+      Handler: index.handler
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
+          PRODUCTS_TABLE: !Ref ProductsTable
+          PRODUCT_PRICES_TABLE: !Ref ProductPricesTable
+          STORES_TABLE: !Ref StoresTable
+      Events:
+        ApiEvent:
+          Type: Api
+          Properties:
+            Path: /compare-prices
+            Method: GET
+            RestApiId: !Ref SmartCartApi
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref ProductsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref ProductPricesTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref StoresTable
+        - CloudWatchLogsFullAccess
+
+  # Add Product Function
+  AddProductFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub smartcart-add-product-${Environment}
+      CodeUri: lambdas/addProduct/
+      Handler: index.handler
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
+          PRODUCTS_TABLE: !Ref ProductsTable
+          PRODUCT_PRICES_TABLE: !Ref ProductPricesTable
+          STORES_TABLE: !Ref StoresTable
+      Events:
+        ApiEvent:
+          Type: Api
+          Properties:
+            Path: /add-product
+            Method: POST
+            RestApiId: !Ref SmartCartApi
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ProductsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ProductPricesTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref StoresTable
+        - CloudWatchLogsFullAccess
+
+  # Halal Check Function
+  HalalCheckFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub smartcart-halal-check-${Environment}
+      CodeUri: lambdas/halalCheck/
+      Handler: index.handler
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
+          PRODUCTS_TABLE: !Ref ProductsTable
+          STORES_TABLE: !Ref StoresTable
+      Events:
+        ApiEvent:
+          Type: Api
+          Properties:
+            Path: /halal-status
+            Method: GET
+            RestApiId: !Ref SmartCartApi
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref ProductsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref StoresTable
+        - CloudWatchLogsFullAccess
+
+  # Get Stores Function
+  GetStoresFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub smartcart-get-stores-${Environment}
+      CodeUri: lambdas/getStores/
+      Handler: index.handler
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
+          STORES_TABLE: !Ref StoresTable
+      Events:
+        ApiEvent:
+          Type: Api
+          Properties:
+            Path: /stores
+            Method: GET
+            RestApiId: !Ref SmartCartApi
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref StoresTable
+        - CloudWatchLogsFullAccess
+
+  # Health Check Function
+  HealthCheckFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub smartcart-health-check-${Environment}
+      CodeUri: lambdas/healthCheck/
+      Handler: index.handler
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
+      Events:
+        ApiEvent:
+          Type: Api
+          Properties:
+            Path: /health
+            Method: GET
+            RestApiId: !Ref SmartCartApi
+
+  # CORS Function for OPTIONS requests
+  CorsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub smartcart-cors-${Environment}
+      CodeUri: lambdas/cors/
+      Handler: index.handler
+      Events:
+        ApiEvent:
+          Type: Api
+          Properties:
+            Path: /{proxy+}
+            Method: OPTIONS
+            RestApiId: !Ref SmartCartApi
+
+  # CloudWatch Alarms
+  HighErrorRateAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub SmartCart-HighErrorRate-${Environment}
+      AlarmDescription: High API error rate
+      MetricName: 5XXError
+      Namespace: AWS/ApiGateway
+      Statistic: Sum
+      Period: 300
+      Threshold: 10
+      ComparisonOperator: GreaterThanThreshold
+      Dimensions:
+        - Name: ApiName
+          Value: !Sub smartcart-api-${Environment}
+        - Name: Stage
+          Value: !Ref Environment
+      EvaluationPeriods: 2
+      AlarmActions:
+        - !Ref SNSTopic
+
+  HighLatencyAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub SmartCart-HighLatency-${Environment}
+      AlarmDescription: High API latency
+      MetricName: Latency
+      Namespace: AWS/ApiGateway
+      Statistic: Average
+      Period: 300
+      Threshold: 1000
+      ComparisonOperator: GreaterThanThreshold
+      Dimensions:
+        - Name: ApiName
+          Value: !Sub smartcart-api-${Environment}
+        - Name: Stage
+          Value: !Ref Environment
+      EvaluationPeriods: 2
+      AlarmActions:
+        - !Ref SNSTopic
+
+  # SNS Topic for Alerts
+  SNSTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub smartcart-alerts-${Environment}
+      DisplayName: !Sub SmartCart Alerts - ${Environment}
+
+  # DynamoDB Capacity Alarms
+  CategoriesTableCapacityAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub SmartCart-Categories-Capacity-${Environment}
+      AlarmDescription: High Categories table capacity consumption
+      MetricName: ConsumedReadCapacityUnits
+      Namespace: AWS/DynamoDB
+      Statistic: Sum
+      Period: 300
+      Threshold: 1000
+      ComparisonOperator: GreaterThanThreshold
+      Dimensions:
+        - Name: TableName
+          Value: !Ref CategoriesTable
+      EvaluationPeriods: 2
+      AlarmActions:
+        - !Ref SNSTopic
+
+  StoresTableCapacityAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub SmartCart-Stores-Capacity-${Environment}
+      AlarmDescription: High Stores table capacity consumption
+      MetricName: ConsumedReadCapacityUnits
+      Namespace: AWS/DynamoDB
+      Statistic: Sum
+      Period: 300
+      Threshold: 1000
+      ComparisonOperator: GreaterThanThreshold
+      Dimensions:
+        - Name: TableName
+          Value: !Ref StoresTable
+      EvaluationPeriods: 2
+      AlarmActions:
+        - !Ref SNSTopic
+
+  ProductsTableCapacityAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub SmartCart-Products-Capacity-${Environment}
+      AlarmDescription: High Products table capacity consumption
+      MetricName: ConsumedReadCapacityUnits
+      Namespace: AWS/DynamoDB
+      Statistic: Sum
+      Period: 300
+      Threshold: 1000
+      ComparisonOperator: GreaterThanThreshold
+      Dimensions:
+        - Name: TableName
+          Value: !Ref ProductsTable
+      EvaluationPeriods: 2
+      AlarmActions:
+        - !Ref SNSTopic
+
+  ProductPricesTableCapacityAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub SmartCart-ProductPrices-Capacity-${Environment}
+      AlarmDescription: High ProductPrices table capacity consumption
+      MetricName: ConsumedReadCapacityUnits
+      Namespace: AWS/DynamoDB
+      Statistic: Sum
+      Period: 300
+      Threshold: 1000
+      ComparisonOperator: GreaterThanThreshold
+      Dimensions:
+        - Name: TableName
+          Value: !Ref ProductPricesTable
+      EvaluationPeriods: 2
+      AlarmActions:
+        - !Ref SNSTopic
+
+Outputs:
+  ApiGatewayUrl:
+    Description: "API Gateway endpoint URL"
+    Value: !Sub "https://${SmartCartApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}"
+    Export:
+      Name: !Sub "${AWS::StackName}-ApiGatewayUrl"
+
+  CategoriesTableName:
+    Description: "Categories table name"
+    Value: !Ref CategoriesTable
+    Export:
+      Name: !Sub "${AWS::StackName}-CategoriesTableName"
+
+  StoresTableName:
+    Description: "Stores table name"
+    Value: !Ref StoresTable
+    Export:
+      Name: !Sub "${AWS::StackName}-StoresTableName"
+
+  ProductsTableName:
+    Description: "Products table name"
+    Value: !Ref ProductsTable
+    Export:
+      Name: !Sub "${AWS::StackName}-ProductsTableName"
+
+  ProductPricesTableName:
+    Description: "ProductPrices table name"
+    Value: !Ref ProductPricesTable
+    Export:
+      Name: !Sub "${AWS::StackName}-ProductPricesTableName"
+
+  UserStorePreferencesTableName:
+    Description: "UserStorePreferences table name"
+    Value: !Ref UserStorePreferencesTable
+    Export:
+      Name: !Sub "${AWS::StackName}-UserStorePreferencesTableName"
+
+  GetProductsFunctionArn:
+    Description: "Get Products Lambda Function ARN"
+    Value: !GetAtt GetProductsFunction.Arn
+    Export:
+      Name: !Sub "${AWS::StackName}-GetProductsFunctionArn"
+
+  ComparePricesFunctionArn:
+    Description: "Compare Prices Lambda Function ARN"
+    Value: !GetAtt ComparePricesFunction.Arn
+    Export:
+      Name: !Sub "${AWS::StackName}-ComparePricesFunctionArn"
+
+  AddProductFunctionArn:
+    Description: "Add Product Lambda Function ARN"
+    Value: !GetAtt AddProductFunction.Arn
+    Export:
+      Name: !Sub "${AWS::StackName}-AddProductFunctionArn"
+
+  HalalCheckFunctionArn:
+    Description: "Halal Check Lambda Function ARN"
+    Value: !GetAtt HalalCheckFunction.Arn
+    Export:
+      Name: !Sub "${AWS::StackName}-HalalCheckFunctionArn"
+
+  GetStoresFunctionArn:
+    Description: "Get Stores Lambda Function ARN"
+    Value: !GetAtt GetStoresFunction.Arn
+    Export:
+      Name: !Sub "${AWS::StackName}-GetStoresFunctionArn"
+
+  SNSTopicArn:
+    Description: "SNS Topic ARN for alerts"
+    Value: !Ref SNSTopic
+    Export:
+      Name: !Sub "${AWS::StackName}-SNSTopicArn"
